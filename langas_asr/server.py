@@ -68,7 +68,7 @@ def run_whisper(data, suffix):
         # Silence or almost silence: answer at once, don't run Whisper.
         if audio.size == 0 or float(np.abs(audio).max()) < 0.01:
             return {"ok": True, "text": "", "seconds": round(time.time() - start, 2)}
-        audio = audio[: 16000 * 8]  # never more than 8 seconds
+        audio = audio[: 16000 * 6]  # never more than 6 seconds
         segments, _ = model.transcribe(
             audio,
             language="lv",
@@ -77,6 +77,10 @@ def run_whisper(data, suffix):
             vad_parameters=dict(min_silence_duration_ms=300),
             condition_on_previous_text=False,
             without_timestamps=True,
+            temperature=(0.0, 0.4),   # at most 2 tries (default was up to 6)
+            best_of=2,                # the retry tries 2 candidates (default 5)
+            max_new_tokens=30,        # answers are short: stop writing after ~30 tokens
+            no_repeat_ngram_size=3,   # never repeat the same 3 words ("paldies paldies paldies…")
         )
         text = " ".join(s.text.strip() for s in segments).strip()
     return {"ok": True, "text": text, "seconds": round(time.time() - start, 2)}
