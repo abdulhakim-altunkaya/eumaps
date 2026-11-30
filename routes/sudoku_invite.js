@@ -1,4 +1,4 @@
-// Sudoku Town: INVITE links (vilnius-riga.app/sudoku-town/u/<id>).
+// Sudoku Town: INVITE links (vilnius-riga.app/sudoku/u/<id>).
 // A brand-new player who signs in from someone's link (link tapped, or the Google Play install referrer)
 // gives the inviter 10 g palladium. Only accounts in their first 7 days, once per account, and at most
 // 10 paid invites per inviter per day (Riga). Invites over the daily limit are recorded but not paid.

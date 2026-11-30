@@ -1352,7 +1352,7 @@ router.post("/freeze", sudokuRateLimit(20), sudokuRequireAuth, async (req, res) 
 //  BEAT ME: challenge links. The sender shares the puzzle they just solved; up to 10 players
 //  try to beat the sender's time within 30 days. Rewards are paid in /solve.
 // ══════════════════════════════════════════════════════════════════════════
-const SUDOKU_CHALLENGE_URL      = "https://vilnius-riga.app/sudoku-town/c/";
+const SUDOKU_CHALLENGE_URL      = "https://vilnius-riga.app/sudoku/c/";
 const SUDOKU_CHALLENGE_DAYS     = 30;
 const SUDOKU_CHALLENGE_MAX      = 1;    // one player per link
 const SUDOKU_CHALLENGE_CODE_RE  = /^[A-Z2-9]{8}$/;
