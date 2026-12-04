@@ -132,6 +132,8 @@ const langasRoutes = require("./routes/langas");
 app.use("/api/langas", langasRoutes);
 const sudokuRoutes = require("./routes/sudoku");
 app.use("/api/sudoku", sudokuRoutes);
+const spacedokuRoutes = require("./routes/spacedoku/spacedoku");
+app.use("/api/spacedoku", spacedokuRoutes);
 const mastersLTRoutes = require("./routes/masters_LT");
 app.use("/api/master-lithuania", mastersLTRoutes);
 const mastersLVRoutes = require("./routes/masters_LV");
