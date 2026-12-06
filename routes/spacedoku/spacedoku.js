@@ -2,7 +2,8 @@ const express = require("express");
 const router = express.Router();
 const crypto = require("crypto");
 const axios = require("axios");
-const { pool } = require("../../db");
+const { pool, supabase } = require("../../db");
+const sharp = require("sharp");
 
 // ── CONSTANTS ──────────────────────────────────────────────────────────────
 const SPACE_WEB_CLIENT_ID     = process.env.SPACEDOKU_GOOGLE_WEB_CLIENT_ID;
@@ -16,6 +17,48 @@ const SPACE_SOLVE_REWARD      = { easy: 1, medium: 2, hard: 4, expert: 8 }; // p
 // Slow solves earn less: Easy 0 after 10 min, Medium/Hard/Expert half after 20/40/60 min.
 const SPACE_SLOW_AFTER_SEC    = { easy: 10 * 60, medium: 20 * 60, hard: 40 * 60, expert: 60 * 60 };
 const SPACE_TZ                = "Europe/Riga";      // weekly leaderboard resets Monday 00:00 here
+const SPACE_UUID_RE           = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SPACE_AVATAR_BUCKET     = "spacedoku_storage"; // private Supabase bucket
+const SPACE_AVATAR_SIZE       = 512;                 // px, square
+const SPACE_AVATAR_MAX_BYTES  = 200 * 1024;
+const SPACE_AVATAR_LINK_SEC   = 60 * 60 * 24;        // signed photo links live 24 h
+const SPACE_NAME_MAX_SAME     = 10;                  // max players sharing one name
+const SPACE_NAME_RE           = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{1,18}[\p{L}\p{N}.]$/u; // 3–20 chars
+
+// Titles: earned with all-time palladium from solves + weekly races (spending never lowers a title).
+// Same ladder as Sudoku Town. rank 1 = lowest. short = what the badge shows.
+const SPACE_TITLES = [
+  { code: "g", name: "G class Warrior", short: "G", min: 3 },
+  { code: "f", name: "F class Warrior", short: "F", min: 40 },
+  { code: "d", name: "D class Warrior", short: "D", min: 80 },
+  { code: "c", name: "C class Warrior", short: "C", min: 150 },
+  { code: "b", name: "B class Warrior", short: "B", min: 400 },
+  { code: "a", name: "A class Warrior", short: "A", min: 1200 },
+  { code: "s", name: "S class Warrior", short: "S", min: 2500 },
+  { code: "king", name: "King", short: "KING", min: 4000 },
+  { code: "emperor", name: "Emperor", short: "EMPEROR", min: 8000 },
+  { code: "leviathan", name: "Leviathan", short: "LEVIATHAN", min: 18000 }
+];
+
+// { title, titleName, titleShort, titleRank, titleFrom, titleNext } for an all-time palladium total.
+function spaceTitleInfo(earned) {
+  let rank = 0;
+  for (let i = 0; i < SPACE_TITLES.length; i++) if (earned >= SPACE_TITLES[i].min) rank = i + 1;
+  const t = rank > 0 ? SPACE_TITLES[rank - 1] : null;
+  const next = rank < SPACE_TITLES.length ? SPACE_TITLES[rank] : null;
+  return {
+    title: t ? t.code : "",
+    titleName: t ? t.name : "",
+    titleShort: t ? t.short : "",
+    titleRank: rank,
+    titleFrom: t ? t.min : 0,
+    titleNext: next ? next.min : 0   // 0 = top title reached
+  };
+}
+
+// All-time palladium from solves + weekly races (SQL, per player id column).
+const SPACE_EARNED_SQL = col => `(SELECT COALESCE(SUM(e.amount), 0) FROM spacedoku_palladium_ledger e
+   WHERE e.user_id = ${col} AND e.source IN ('solve', 'race'))::int`;
 const SPACE_WEEK_GROUP        = 38;                 // players per weekly group
 const SPACE_WEEK_SQL          = `date_trunc('week', NOW() AT TIME ZONE '${SPACE_TZ}')::date`; // this Monday
 
@@ -41,6 +84,40 @@ function spaceUserDto(p) {
 
 function spacePuzzleDto(p) {
   return { id: p.id, difficulty: p.difficulty, size: p.size, regions: p.regions, solution: p.solution };
+}
+
+function spaceParseUuid(raw) {
+  const s = String(raw || "");
+  return SPACE_UUID_RE.test(s) ? s.toLowerCase() : null;
+}
+
+function spaceCleanName(raw) {
+  return String(raw || "").normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+// Signed links for several photo paths at once -> { path: url }
+async function spaceAvatarLinks(paths) {
+  const links = {};
+  const list = (paths || []).filter(Boolean);
+  if (!list.length) return links;
+  try {
+    const { data } = await supabase.storage.from(SPACE_AVATAR_BUCKET).createSignedUrls(list, SPACE_AVATAR_LINK_SEC);
+    for (const l of data || []) if (l && l.path && l.signedUrl) links[l.path] = l.signedUrl;
+  } catch (e) { /* no photos: the app shows first letters */ }
+  return links;
+}
+
+async function spaceAvatarLink(filePath) {
+  if (!filePath) return "";
+  const links = await spaceAvatarLinks([filePath]);
+  return links[filePath] || "";
+}
+
+async function spaceRemoveAvatar(filePath) {
+  if (!filePath || !filePath.startsWith("avatars/")) return;
+  try {
+    await supabase.storage.from(SPACE_AVATAR_BUCKET).remove([filePath]);
+  } catch (e) { /* ignore */ }
 }
 
 const spaceServerError = res =>
@@ -453,20 +530,22 @@ router.get("/week/last", spaceRateLimit(30), spaceRequireAuth, async (req, res) 
     );
     if (!r.rowCount) return res.status(200).json({ resStatus: true, has: false });
     const last = r.rows.reduce((a, b) => (b.week_start > a.week_start ? b : a));
+    const bal = await pool.query(`SELECT palladium_grams FROM spacedoku_profiles WHERE id = $1`, [req.spaceUser.id]);
     return res.status(200).json({
       resStatus: true,
       has: true,
       rank: last.rank,
       groupSize: last.group_size,
       points: last.points,
-      palladium: last.palladium
+      palladium: last.palladium,
+      total: bal.rowCount ? bal.rows[0].palladium_grams : 0
     });
   } catch (err) {
     return spaceServerError(res);
   }
 });
 
-// GET /leaderboard -> your group of 38 this week, with the palladium each place would win now
+// GET /leaderboard -> your group of 38 this week: rank, photo, name, title, this week's palladium, prize
 router.get("/leaderboard", spaceRateLimit(30), spaceRequireAuth, async (req, res) => {
   const me = req.spaceUser.id;
   try {
@@ -474,14 +553,18 @@ router.get("/leaderboard", spaceRateLimit(30), spaceRequireAuth, async (req, res
       `SELECT GREATEST(0, EXTRACT(EPOCH FROM
                 (((${SPACE_WEEK_SQL} + 7)::timestamp AT TIME ZONE '${SPACE_TZ}') - NOW())))::int AS ends,
               (SELECT group_id FROM spacedoku_week_members
-               WHERE week_start = ${SPACE_WEEK_SQL} AND user_id = $1) AS gid`,
+               WHERE week_start = ${SPACE_WEEK_SQL} AND user_id = $1) AS gid,
+              (SELECT COUNT(*) FROM spacedoku_week_groups g
+               WHERE g.week_start = ${SPACE_WEEK_SQL}
+                 AND g.id <= (SELECT group_id FROM spacedoku_week_members
+                              WHERE week_start = ${SPACE_WEEK_SQL} AND user_id = $1))::int AS gno`,
       [me]
     )).rows[0];
 
     let rows = [];
     if (wk.gid) {
       rows = (await pool.query(
-        `SELECT m.user_id, m.points, u.username,
+        `SELECT m.user_id, m.points, u.username, u.avatar_path, ${SPACE_EARNED_SQL("u.id")} AS earned,
                 ROW_NUMBER() OVER (ORDER BY m.points DESC, m.reached_at ASC, m.user_id ASC)::int AS rnk
          FROM spacedoku_week_members m JOIN spacedoku_profiles u ON u.id = m.user_id
          WHERE m.group_id = $1
@@ -489,14 +572,169 @@ router.get("/leaderboard", spaceRateLimit(30), spaceRequireAuth, async (req, res
         [wk.gid]
       )).rows;
     }
-    const out = rows.map(x => ({
-      rank: x.rnk,
-      name: x.username,
-      grams: x.points,
-      prize: x.points >= 1 ? spaceWeekReward(x.rnk) : 0,
-      isMe: x.user_id === me
-    }));
-    return res.status(200).json({ resStatus: true, joined: !!wk.gid, rows: out, endsIn: spaceEndsIn(wk.ends) });
+    const links = await spaceAvatarLinks(rows.map(x => x.avatar_path));
+    const out = rows.map(x => {
+      const t = spaceTitleInfo(x.earned);
+      return {
+        rank: x.rnk,
+        userId: x.user_id,
+        name: x.username,
+        avatarUrl: links[x.avatar_path] || "",
+        grams: x.points,
+        prize: x.points >= 1 ? spaceWeekReward(x.rnk) : 0,
+        isMe: x.user_id === me,
+        title: t.title,
+        titleShort: t.titleShort
+      };
+    });
+    return res.status(200).json({
+      resStatus: true,
+      joined: !!wk.gid,
+      groupSize: out.length,
+      groupNo: wk.gno || 0,
+      rows: out,
+      endsIn: spaceEndsIn(wk.ends)
+    });
+  } catch (err) {
+    return spaceServerError(res);
+  }
+});
+
+// ══════════════════════════════════════════════════════════════════════════
+//  PROFILE: photo, name, title, palladium, solved per level
+// ══════════════════════════════════════════════════════════════════════════
+async function spaceSendProfile(req, res, userId) {
+  try {
+    const u = await pool.query(
+      `SELECT id, username, avatar_path, palladium_grams FROM spacedoku_profiles WHERE id = $1`,
+      [userId]
+    );
+    if (!u.rowCount) {
+      return res.status(404).json({ resStatus: false, resMessage: "Player not found", resErrorCode: 2 });
+    }
+    const p = u.rows[0];
+    const st = await pool.query(
+      `SELECT pz.difficulty,
+              COUNT(*)::int AS puzzles,
+              COUNT(l.puzzle_id)::int AS solved,
+              COALESCE(MIN(l.time_seconds), 0)::int AS best,
+              COALESCE(SUM(l.time_seconds), 0)::int AS total
+       FROM spacedoku_puzzles pz
+       LEFT JOIN spacedoku_solved_logs l ON l.puzzle_id = pz.id AND l.user_id = $1
+       GROUP BY pz.difficulty`,
+      [userId]
+    );
+    const stats = SPACE_DIFFICULTIES.map(d => {
+      const row = st.rows.find(x => x.difficulty === d);
+      return {
+        difficulty: d,
+        solved: row ? row.solved : 0,
+        bestSeconds: row ? row.best : 0,
+        totalSeconds: row ? row.total : 0,
+        puzzles: row ? row.puzzles : 0
+      };
+    });
+    const earned = (await pool.query(`SELECT ${SPACE_EARNED_SQL("$1")} AS n`, [p.id])).rows[0].n;
+    return res.status(200).json({
+      resStatus: true,
+      profile: {
+        id: p.id,
+        name: p.username,
+        avatarUrl: await spaceAvatarLink(p.avatar_path),
+        isMe: p.id === req.spaceUser.id,
+        palladium: p.palladium_grams,
+        totalSolved: stats.reduce((a, s) => a + s.solved, 0),
+        stats,
+        earned,
+        ...spaceTitleInfo(earned)
+      }
+    });
+  } catch (err) {
+    return spaceServerError(res);
+  }
+}
+
+router.get("/profile", spaceRateLimit(30), spaceRequireAuth, (req, res) => spaceSendProfile(req, res, req.spaceUser.id));
+
+router.get("/profile/:id", spaceRateLimit(60), spaceRequireAuth, (req, res) => {
+  const id = spaceParseUuid(req.params.id);
+  if (!id) return res.status(400).json({ resStatus: false, resMessage: "Invalid player", resErrorCode: 1 });
+  return spaceSendProfile(req, res, id);
+});
+
+// Body: { name }. 3–20 letters/digits (space . _ - inside). Max 10 players per name.
+router.post("/profile/name", spaceRateLimit(10), spaceRequireAuth, async (req, res) => {
+  const name = spaceCleanName(req.body?.name);
+  if (!SPACE_NAME_RE.test(name)) {
+    return res.status(400).json({ resStatus: false, resMessage: "Use 3–20 letters or numbers", resErrorCode: 1 });
+  }
+  try {
+    const same = await pool.query(
+      `SELECT COUNT(*)::int AS n FROM spacedoku_profiles WHERE lower(username) = lower($1) AND id <> $2`,
+      [name, req.spaceUser.id]
+    );
+    if (same.rows[0].n >= SPACE_NAME_MAX_SAME) {
+      return res.status(409).json({ resStatus: false, resMessage: "Too many players use this name. Try another one", resErrorCode: 2 });
+    }
+    await pool.query(`UPDATE spacedoku_profiles SET username = $1, name_changed = TRUE WHERE id = $2`, [name, req.spaceUser.id]);
+    return res.status(200).json({ resStatus: true, resMessage: "Saved", name });
+  } catch (err) {
+    return spaceServerError(res);
+  }
+});
+
+// Body: raw image bytes. Saved as a 512×512 JPEG, under 200 KB, no metadata.
+router.post(
+  "/profile/photo",
+  spaceRateLimit(6),
+  spaceRequireAuth,
+  express.raw({ type: () => true, limit: "8mb" }),
+  async (req, res) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length < 100) {
+      return res.status(400).json({ resStatus: false, resMessage: "No photo", resErrorCode: 1 });
+    }
+    let jpg;
+    try {
+      let quality = 82;
+      do {
+        jpg = await sharp(req.body, { limitInputPixels: 50_000_000 })
+          .rotate()
+          .resize(SPACE_AVATAR_SIZE, SPACE_AVATAR_SIZE, { fit: "cover", position: "attention" })
+          .flatten({ background: "#ffffff" })
+          .jpeg({ quality, mozjpeg: true })
+          .toBuffer();
+        quality -= 15;
+      } while (jpg.length > SPACE_AVATAR_MAX_BYTES && quality > 30);
+    } catch (err) {
+      return res.status(400).json({ resStatus: false, resMessage: "This photo can't be read", resErrorCode: 2 });
+    }
+    if (jpg.length > SPACE_AVATAR_MAX_BYTES) {
+      return res.status(400).json({ resStatus: false, resMessage: "Photo is too big", resErrorCode: 3 });
+    }
+    const filePath = `avatars/${req.spaceUser.id}_${Date.now()}.jpg`;
+    try {
+      const { error } = await supabase.storage
+        .from(SPACE_AVATAR_BUCKET)
+        .upload(filePath, jpg, { contentType: "image/jpeg", cacheControl: "31536000", upsert: false });
+      if (error) {
+        return res.status(502).json({ resStatus: false, resMessage: "Upload failed, try again", resErrorCode: 4 });
+      }
+      const old = await pool.query(`SELECT avatar_path FROM spacedoku_profiles WHERE id = $1`, [req.spaceUser.id]);
+      await pool.query(`UPDATE spacedoku_profiles SET avatar_path = $1 WHERE id = $2`, [filePath, req.spaceUser.id]);
+      await spaceRemoveAvatar(old.rows[0]?.avatar_path);
+      return res.status(200).json({ resStatus: true, resMessage: "Saved", avatarUrl: await spaceAvatarLink(filePath) });
+    } catch (err) {
+      return spaceServerError(res);
+    }
+  }
+);
+
+router.delete("/profile/photo", spaceRateLimit(6), spaceRequireAuth, async (req, res) => {
+  try {
+    const old = await pool.query(`SELECT avatar_path FROM spacedoku_profiles WHERE id = $1`, [req.spaceUser.id]);
+    await pool.query(`UPDATE spacedoku_profiles SET avatar_path = NULL WHERE id = $1`, [req.spaceUser.id]);
+    await spaceRemoveAvatar(old.rows[0]?.avatar_path);
+    return res.status(200).json({ resStatus: true, resMessage: "Removed", avatarUrl: "" });
   } catch (err) {
     return spaceServerError(res);
   }
