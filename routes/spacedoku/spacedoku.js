@@ -79,7 +79,7 @@ function spaceGetIp(req) {
 }
 
 function spaceUserDto(p) {
-  return { id: p.id, username: p.username, palladium: p.palladium_grams };
+  return { id: p.id, username: p.username, palladium: p.palladium_grams, pro: p.is_pro === true };
 }
 
 function spacePuzzleDto(p) {
@@ -225,7 +225,7 @@ router.post("/auth/google", spaceRateLimit(10), async (req, res) => {
       `INSERT INTO spacedoku_profiles (google_play_id, username)
        VALUES ($1, $2)
        ON CONFLICT (google_play_id) DO UPDATE SET last_login_at = NOW()
-       RETURNING id, username, palladium_grams`,
+         RETURNING id, username, palladium_grams, is_pro`,
       [playerId, displayName]
     );
     const userId = profile.rows[0].id;
@@ -245,7 +245,7 @@ router.post("/auth/google", spaceRateLimit(10), async (req, res) => {
 router.get("/auth/me", spaceRateLimit(60), spaceRequireAuth, async (req, res) => {
   try {
     const r = await pool.query(
-      `SELECT id, username, palladium_grams FROM spacedoku_profiles WHERE id = $1`,
+      `SELECT id, username, palladium_grams, is_pro FROM spacedoku_profiles WHERE id = $1`,
       [req.spaceUser.id]
     );
     if (!r.rowCount) {
@@ -268,6 +268,17 @@ router.get("/puzzle", spaceRateLimit(60), spaceRequireAuth, async (req, res) => 
     return res.status(400).json({ resStatus: false, resMessage: "Invalid difficulty", resErrorCode: 1 });
   }
   try {
+    // Free players: only the first 5 puzzles of each level (spacedoku_pro.js)
+    if (!(await spaceProApi.isPro(req.spaceUser.id))) {
+      const fp = await spaceProApi.freePuzzle(res, req.spaceUser.id, difficulty);
+      if (!fp) return;
+      await pool.query(
+        `INSERT INTO spacedoku_puzzle_issues (user_id, puzzle_id, issued_at) VALUES ($1, $2, NOW())
+         ON CONFLICT (user_id, puzzle_id) DO UPDATE SET issued_at = NOW()`,
+        [req.spaceUser.id, fp.id]
+      );
+      return res.status(200).json({ resStatus: true, puzzle: spacePuzzleDto(fp) });
+    }
     let r = await pool.query(
       `SELECT p.id, p.difficulty, p.size, p.regions, p.solution
        FROM spacedoku_puzzles p
@@ -606,7 +617,7 @@ router.get("/leaderboard", spaceRateLimit(30), spaceRequireAuth, async (req, res
 async function spaceSendProfile(req, res, userId) {
   try {
     const u = await pool.query(
-      `SELECT id, username, avatar_path, palladium_grams FROM spacedoku_profiles WHERE id = $1`,
+      `SELECT id, username, avatar_path, palladium_grams, is_pro FROM spacedoku_profiles WHERE id = $1`,
       [userId]
     );
     if (!u.rowCount) {
@@ -643,6 +654,9 @@ async function spaceSendProfile(req, res, userId) {
         avatarUrl: await spaceAvatarLink(p.avatar_path),
         isMe: p.id === req.spaceUser.id,
         palladium: p.palladium_grams,
+        pro: p.is_pro === true,
+        freeLeft: p.id === req.spaceUser.id ? await spaceProApi.freeLeft(p.id) : [],
+        canBuyPalladium: p.id === req.spaceUser.id ? await spaceProApi.canBuyPalladium(p.id) : false,
         totalSolved: stats.reduce((a, s) => a + s.solved, 0),
         stats,
         earned,
@@ -739,5 +753,8 @@ router.delete("/profile/photo", spaceRateLimit(6), spaceRequireAuth, async (req,
     return spaceServerError(res);
   }
 });
+
+// PRO + shop (spacedoku_pro.js)
+const spaceProApi = require("./spacedoku_pro")({ router, pool, spaceRateLimit, spaceRequireAuth, spaceParseUuid, SPACE_TZ });
 
 module.exports = router;
