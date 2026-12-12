@@ -646,6 +646,7 @@ async function spaceSendProfile(req, res, userId) {
       };
     });
     const earned = (await pool.query(`SELECT ${SPACE_EARNED_SQL("$1")} AS n`, [p.id])).rows[0].n;
+    const friends = await spaceFriendsApi.profileBits(req.spaceUser.id, p.id);   // spacedoku_friends.js
     return res.status(200).json({
       resStatus: true,
       profile: {
@@ -660,7 +661,8 @@ async function spaceSendProfile(req, res, userId) {
         totalSolved: stats.reduce((a, s) => a + s.solved, 0),
         stats,
         earned,
-        ...spaceTitleInfo(earned)
+        ...spaceTitleInfo(earned),
+        ...friends
       }
     });
   } catch (err) {
@@ -683,6 +685,9 @@ router.post("/profile/name", spaceRateLimit(10), spaceRequireAuth, async (req, r
     return res.status(400).json({ resStatus: false, resMessage: "Use 3–20 letters or numbers", resErrorCode: 1 });
   }
   try {
+    if (await spaceFriendsApi.editLocked(req.spaceUser.id)) {
+      return res.status(403).json({ resStatus: false, resMessage: "Your name and photo are locked by an admin", resErrorCode: 20 });
+    }
     const same = await pool.query(
       `SELECT COUNT(*)::int AS n FROM spacedoku_profiles WHERE lower(username) = lower($1) AND id <> $2`,
       [name, req.spaceUser.id]
@@ -704,6 +709,9 @@ router.post(
   spaceRequireAuth,
   express.raw({ type: () => true, limit: "8mb" }),
   async (req, res) => {
+    if (await spaceFriendsApi.editLocked(req.spaceUser.id)) {
+      return res.status(403).json({ resStatus: false, resMessage: "Your name and photo are locked by an admin", resErrorCode: 20 });
+    }
     if (!Buffer.isBuffer(req.body) || req.body.length < 100) {
       return res.status(400).json({ resStatus: false, resMessage: "No photo", resErrorCode: 1 });
     }
@@ -756,5 +764,11 @@ router.delete("/profile/photo", spaceRateLimit(6), spaceRequireAuth, async (req,
 
 // PRO + shop (spacedoku_pro.js)
 const spaceProApi = require("./spacedoku_pro")({ router, pool, spaceRateLimit, spaceRequireAuth, spaceParseUuid, SPACE_TZ });
+
+// Friends + messages + report/block (spacedoku_friends.js → spacedoku_report.js)
+const spaceFriendsApi = require("./spacedoku_friends")({
+  router, pool, spaceRateLimit, spaceRequireAuth, spaceParseUuid, spaceAvatarLinks, spaceRemoveAvatar,
+  spaceTitleInfo, spaceProApi, SPACE_EARNED_SQL, SPACE_TZ
+});
 
 module.exports = router;
