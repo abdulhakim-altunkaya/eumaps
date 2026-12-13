@@ -771,4 +771,14 @@ const spaceFriendsApi = require("./spacedoku_friends")({
   spaceTitleInfo, spaceProApi, SPACE_EARNED_SQL, SPACE_TZ
 });
 
+// Beat me links + Radio Tower (spacedoku_challenge.js → spacedoku_radio.js)
+const spaceChallengeApi = require("./spacedoku_challenge")({
+  router, pool, spaceRateLimit, spaceRequireAuth, spaceAvatarLinks, spaceTitleInfo, spaceProApi,
+  SPACE_EARNED_SQL, SPACE_TZ, SPACE_MIN_SOLVE_SEC, SPACE_MAX_SOLVE_SEC, SPACE_SOLVE_REWARD
+});
+
+// Invite links + support chat (spacedoku_invite.js, spacedoku_support.js)
+require("./spacedoku_invite")({ router, pool, spaceRateLimit, spaceRequireAuth, spaceParseUuid, SPACE_TZ });
+require("./spacedoku_support")({ router, pool, spaceRateLimit, spaceRequireAuth, spaceParseUuid, spaceAvatarLinks, SPACE_TZ });
+
 module.exports = router;
