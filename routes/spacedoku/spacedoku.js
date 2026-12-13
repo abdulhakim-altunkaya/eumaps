@@ -222,13 +222,18 @@ router.post("/auth/google", spaceRateLimit(10), async (req, res) => {
   try {
     // Username is set from Google only on the first login.
     const profile = await pool.query(
-      `INSERT INTO spacedoku_profiles (google_play_id, username)
-       VALUES ($1, $2)
+      `INSERT INTO spacedoku_profiles (google_play_id, username, invite_until)
+       VALUES ($1, $2, NOW() + INTERVAL '7 days')
        ON CONFLICT (google_play_id) DO UPDATE SET last_login_at = NOW()
          RETURNING id, username, palladium_grams, is_pro`,
       [playerId, displayName]
     );
     const userId = profile.rows[0].id;
+    const del = await pool.query(`SELECT deletion_requested FROM spacedoku_profiles WHERE id = $1`, [userId]);
+    if (del.rows[0].deletion_requested) {
+      return res.status(403).json({ resStatus: false, resErrorCode: 10,
+        resMessage: "This account is scheduled for deletion. Write to drysoftware1@gmail.com to restore it." });
+    }
     await pool.query(`DELETE FROM spacedoku_sessions WHERE user_id = $1 AND expires_at < NOW()`, [userId]);
 
     const token = crypto.randomBytes(64).toString("hex");
@@ -349,7 +354,13 @@ router.post("/solve", spaceRateLimit(30), spaceRequireAuth, async (req, res) => 
     );
     const first = r.rows[0].first;
     let reward = 0;
-    if (first && issued) {
+    // Beat me link or Radio Tower game ("RT:<post id>"): paid in spacedoku_challenge.js
+    const code = String(req.body?.challenge || "").toUpperCase();
+    const challenge = code && issued
+      ? await spaceChallengeApi.solve(client, me, puzzleId, seconds, difficulty, first, code) : null;
+    if (challenge) {
+      reward = challenge.reward;
+    } else if (first && issued) {
       reward = spaceSolveReward(difficulty, seconds);
       if (reward > 0) {
         await client.query(`UPDATE spacedoku_profiles SET palladium_grams = palladium_grams + $2 WHERE id = $1`, [me, reward]);
@@ -366,13 +377,19 @@ router.post("/solve", spaceRateLimit(30), spaceRequireAuth, async (req, res) => 
     const bal = await client.query(`SELECT palladium_grams FROM spacedoku_profiles WHERE id = $1`, [me]);
     await client.query("COMMIT");
     if (issued) await spaceWeekAddPoints(me, reward); // joins the weekly group, even with 0 points
+    const achievements = await spaceAchApi.award(me);   // new ones: "New achievement!" (spacedoku_achievements.js)
 
     return res.status(200).json({
       resStatus: true,
       first,
       best: r.rows[0].time_seconds,
       reward,
-      palladium: bal.rows[0].palladium_grams
+      palladium: bal.rows[0].palladium_grams,
+      achievements,
+      challengePlayed: !!challenge && !challenge.daily,
+      daily: !!(challenge && challenge.daily),
+      challengeWon: challenge ? challenge.won : false,
+      prize: challenge ? challenge.prize : 0
     });
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch (e) { /* not in a transaction */ }
@@ -559,6 +576,7 @@ router.get("/week/last", spaceRateLimit(30), spaceRequireAuth, async (req, res) 
 // GET /leaderboard -> your group of 38 this week: rank, photo, name, title, this week's palladium, prize
 router.get("/leaderboard", spaceRateLimit(30), spaceRequireAuth, async (req, res) => {
   const me = req.spaceUser.id;
+  const scope = req.query.scope === "friends" ? "friends" : "group";
   try {
     const wk = (await pool.query(
       `SELECT GREATEST(0, EXTRACT(EPOCH FROM
@@ -573,12 +591,14 @@ router.get("/leaderboard", spaceRateLimit(30), spaceRequireAuth, async (req, res
     )).rows[0];
 
     let rows = [];
-    if (wk.gid) {
+    if (scope === "friends") {
+      rows = await spaceFriendBoard(me);   // spacedoku_friends_board.js
+    } else if (wk.gid) {
       rows = (await pool.query(
-        `SELECT m.user_id, m.points, u.username, u.avatar_path, ${SPACE_EARNED_SQL("u.id")} AS earned,
+        `SELECT m.user_id, m.points, u.username, u.avatar_path, u.is_pro, ${SPACE_EARNED_SQL("u.id")} AS earned,
                 ROW_NUMBER() OVER (ORDER BY m.points DESC, m.reached_at ASC, m.user_id ASC)::int AS rnk
          FROM spacedoku_week_members m JOIN spacedoku_profiles u ON u.id = m.user_id
-         WHERE m.group_id = $1
+         WHERE m.group_id = $1 AND NOT u.deletion_requested
          ORDER BY rnk`,
         [wk.gid]
       )).rows;
@@ -592,14 +612,16 @@ router.get("/leaderboard", spaceRateLimit(30), spaceRequireAuth, async (req, res
         name: x.username,
         avatarUrl: links[x.avatar_path] || "",
         grams: x.points,
-        prize: x.points >= 1 ? spaceWeekReward(x.rnk) : 0,
+        prize: scope === "group" && x.points >= 1 ? spaceWeekReward(x.rnk) : 0,
         isMe: x.user_id === me,
+        pro: x.is_pro === true,
         title: t.title,
         titleShort: t.titleShort
       };
     });
     return res.status(200).json({
       resStatus: true,
+      scope,
       joined: !!wk.gid,
       groupSize: out.length,
       groupNo: wk.gno || 0,
@@ -617,10 +639,10 @@ router.get("/leaderboard", spaceRateLimit(30), spaceRequireAuth, async (req, res
 async function spaceSendProfile(req, res, userId) {
   try {
     const u = await pool.query(
-      `SELECT id, username, avatar_path, palladium_grams, is_pro FROM spacedoku_profiles WHERE id = $1`,
+      `SELECT id, username, avatar_path, palladium_grams, is_pro, deletion_requested FROM spacedoku_profiles WHERE id = $1`,
       [userId]
     );
-    if (!u.rowCount) {
+    if (!u.rowCount || (u.rows[0].deletion_requested && userId !== req.spaceUser.id)) {
       return res.status(404).json({ resStatus: false, resMessage: "Player not found", resErrorCode: 2 });
     }
     const p = u.rows[0];
@@ -647,6 +669,8 @@ async function spaceSendProfile(req, res, userId) {
     });
     const earned = (await pool.query(`SELECT ${SPACE_EARNED_SQL("$1")} AS n`, [p.id])).rows[0].n;
     const friends = await spaceFriendsApi.profileBits(req.spaceUser.id, p.id);   // spacedoku_friends.js
+    if (p.id === req.spaceUser.id) await spaceAchApi.award(p.id);   // own profile: award anything already earned
+    const ach = await spaceAchApi.profileList(p.id, req.spaceUser.id);
     return res.status(200).json({
       resStatus: true,
       profile: {
@@ -662,7 +686,10 @@ async function spaceSendProfile(req, res, userId) {
         stats,
         earned,
         ...spaceTitleInfo(earned),
-        ...friends
+        ...friends,
+        achievements: ach.list,
+        achievementCount: ach.count,
+        achievementTotal: ach.total
       }
     });
   } catch (err) {
@@ -774,11 +801,25 @@ const spaceFriendsApi = require("./spacedoku_friends")({
 // Beat me links + Radio Tower (spacedoku_challenge.js → spacedoku_radio.js)
 const spaceChallengeApi = require("./spacedoku_challenge")({
   router, pool, spaceRateLimit, spaceRequireAuth, spaceAvatarLinks, spaceTitleInfo, spaceProApi,
-  SPACE_EARNED_SQL, SPACE_TZ, SPACE_MIN_SOLVE_SEC, SPACE_MAX_SOLVE_SEC, SPACE_SOLVE_REWARD
+  SPACE_EARNED_SQL, SPACE_TZ, SPACE_MIN_SOLVE_SEC, SPACE_MAX_SOLVE_SEC, SPACE_SOLVE_REWARD,
+  spaceSolveReward, SPACE_SLOW_AFTER_SEC
 });
 
 // Invite links + support chat (spacedoku_invite.js, spacedoku_support.js)
 require("./spacedoku_invite")({ router, pool, spaceRateLimit, spaceRequireAuth, spaceParseUuid, SPACE_TZ });
 require("./spacedoku_support")({ router, pool, spaceRateLimit, spaceRequireAuth, spaceParseUuid, spaceAvatarLinks, SPACE_TZ });
+
+// Achievements + congratulations (spacedoku_achievements.js)
+const spaceAchApi = require("./spacedoku_achievements")({
+  router, pool, spaceRateLimit, spaceRequireAuth, spaceParseUuid, spaceAvatarLinks, SPACE_TITLES, SPACE_DIFFICULTIES, SPACE_TZ
+});
+
+// Delete account + admin deletion requests (spacedoku_account.js)
+require("./spacedoku_account")({
+  router, pool, spaceRateLimit, spaceRequireAuth, spaceParseUuid, spaceAvatarLinks, spaceRemoveAvatar, SPACE_TZ
+});
+
+// Leaderboard Friends tab (spacedoku_friends_board.js)
+const spaceFriendBoard = require("./spacedoku_friends_board")({ pool, SPACE_EARNED_SQL, SPACE_WEEK_SQL });
 
 module.exports = router;

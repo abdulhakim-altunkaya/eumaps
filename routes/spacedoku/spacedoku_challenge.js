@@ -1,7 +1,8 @@
 // Sirenhead Doku: BEAT ME links (same as Sudoku Town). After a solve the player shares a link to the same
 // puzzle; one player tries to beat their time within 30 days. The link costs the sender 2 g
 // (spacedoku_radio.js): the receiver wins it by beating the time, otherwise it goes back.
-// Also pays challenge games inside /solve: Beat me links and Radio Tower games ("RT:<post id>").
+// Also pays challenge games inside /solve: Beat me links, Radio Tower games ("RT:<post id>") and the
+// Puzzle of the Day ("DAY:<YYYY-MM-DD>", spacedoku_daily.js).
 // Loaded from spacedoku.js: require("./spacedoku_challenge")({ ...helpers }).
 
 const crypto = require("crypto");
@@ -9,7 +10,8 @@ const crypto = require("crypto");
 module.exports = function spaceDokuChallenge(h) {
   const {
     router, pool, spaceRateLimit, spaceRequireAuth, spaceAvatarLinks, spaceTitleInfo, spaceProApi,
-    SPACE_EARNED_SQL, SPACE_TZ, SPACE_MIN_SOLVE_SEC, SPACE_MAX_SOLVE_SEC, SPACE_SOLVE_REWARD
+    SPACE_EARNED_SQL, SPACE_TZ, SPACE_MIN_SOLVE_SEC, SPACE_MAX_SOLVE_SEC, SPACE_SOLVE_REWARD,
+    spaceSolveReward, SPACE_SLOW_AFTER_SEC
   } = h;
 
   const CHALLENGE_URL      = "https://vilnius-riga.app/sirenheaddoku/c/";
@@ -38,6 +40,12 @@ module.exports = function spaceDokuChallenge(h) {
     router, pool, spaceRateLimit, spaceRequireAuth, spaceChallengeReward: challengeReward, spaceChallengeCode: challengeCode,
     spaceAvatarLinks, spaceTitleInfo, SPACE_EARNED_SQL, SPACE_TZ, SPACE_MAX_SOLVE_SEC, SPACE_CHALLENGE_DAYS: CHALLENGE_DAYS,
     spaceProApi
+  });
+
+  // Puzzle of the Day (spacedoku_daily.js)
+  const daily = require("./spacedoku_daily")({
+    router, pool, spaceRateLimit, spaceRequireAuth, spaceAvatarLinks, spaceSolveReward,
+    SPACE_SLOW_AFTER_SEC, SPACE_MAX_SOLVE_SEC, SPACE_TZ
   });
 
   // POST /challenge { puzzleId, seconds } -> { code, url, palladium }. Only for a puzzle the sender has solved.
@@ -235,10 +243,14 @@ module.exports = function spaceDokuChallenge(h) {
     }
   });
 
-  // Inside /solve's transaction. code = "RT:<post id>" (Radio Tower) or a Beat me link code.
-  // Returns null when it is not an unfinished challenge of this puzzle, else { reward, won, prize }.
+  // Inside /solve's transaction. code = "RT:<post id>" (Radio Tower), "DAY:<date>" (Puzzle of the Day)
+  // or a Beat me link code. Returns null when it is not an unfinished game of this puzzle, else { reward, won, prize, daily }.
   // Everything is paid here (palladium, ledger, reward_claimed).
   async function solve(client, me, puzzleId, seconds, difficulty, first, code) {
+    if (code.startsWith("DAY:")) {
+      const dy = await daily.solve(client, me, puzzleId, seconds, difficulty, first, code.slice(4));
+      return dy ? { reward: dy.reward, won: false, prize: 0, daily: true } : null;
+    }
     if (code.startsWith("RT:")) {
       const rt = await radio.solve(client, me, puzzleId, seconds, difficulty, first, Number(code.slice(3)));
       return rt ? { reward: rt.reward + rt.prize, won: rt.won, prize: rt.prize } : null;

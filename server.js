@@ -32,7 +32,9 @@ const cors = require("cors");
 
 const allowedOrigins = [
   'https://www.eumaps.org',
-  'https://eumaps.org',
+  'https://eumaps.org', 
+  'https://vilnius-riga.app',
+  'https://www.vilnius-riga.app',
   'https://www.letonyaoturum.com',
   'https://letonyaoturum.com',
   'https://www.latviaresidency.org',

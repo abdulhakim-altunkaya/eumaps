@@ -86,7 +86,7 @@ module.exports = function spaceDokuFriends(h) {
               (SELECT COUNT(*) FROM spacedoku_messages m
                WHERE m.sender_id = u.id AND m.receiver_id = $1 AND m.read_at IS NULL)::int AS unread
        FROM pairs p JOIN spacedoku_profiles u ON u.id = p.other
-       WHERE p.status = 'accepted' OR (p.status = 'pending' AND NOT p.mine)
+       WHERE (p.status = 'accepted' OR (p.status = 'pending' AND NOT p.mine)) AND NOT u.deletion_requested
        ORDER BY (p.status = 'accepted'), solved DESC, p.at DESC
        LIMIT 200`,
       [me]
@@ -233,7 +233,7 @@ module.exports = function spaceDokuFriends(h) {
          LEFT JOIN spacedoku_friendships f
            ON LEAST(f.user_id, f.friend_id) = LEAST(u.id, $3::uuid)
           AND GREATEST(f.user_id, f.friend_id) = GREATEST(u.id, $3::uuid)
-         WHERE u.id <> $3 AND u.username ILIKE $1
+         WHERE u.id <> $3 AND u.username ILIKE $1 AND NOT u.deletion_requested
          ORDER BY (u.username ILIKE $2) DESC, solved DESC, u.id
          LIMIT 20`,
         ["%" + esc + "%", esc + "%", me]
@@ -301,7 +301,7 @@ module.exports = function spaceDokuFriends(h) {
                 (SELECT COUNT(*) FROM spacedoku_messages x
                  WHERE x.sender_id = fr.other AND x.receiver_id = $1 AND x.read_at IS NULL)::int AS unread
          FROM fr
-         JOIN spacedoku_profiles u ON u.id = fr.other
+         JOIN spacedoku_profiles u ON u.id = fr.other AND NOT u.deletion_requested
          LEFT JOIN last l ON l.other = fr.other
          ORDER BY l.id DESC NULLS LAST, name
          LIMIT 200`,
