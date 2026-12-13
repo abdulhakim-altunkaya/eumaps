@@ -819,6 +819,9 @@ require("./spacedoku_account")({
   router, pool, spaceRateLimit, spaceRequireAuth, spaceParseUuid, spaceAvatarLinks, spaceRemoveAvatar, SPACE_TZ
 });
 
+// Freeze: PRO pays 1 g to keep a game (spacedoku_freeze.js)
+require("./spacedoku_freeze")({ router, pool, spaceRateLimit, spaceRequireAuth, spaceProApi });
+
 // Leaderboard Friends tab (spacedoku_friends_board.js)
 const spaceFriendBoard = require("./spacedoku_friends_board")({ pool, SPACE_EARNED_SQL, SPACE_WEEK_SQL });
 
