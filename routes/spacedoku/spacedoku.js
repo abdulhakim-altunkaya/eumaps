@@ -13,9 +13,10 @@ const SPACE_TOKEN_RE          = /^[a-f0-9]{128}$/;
 const SPACE_DIFFICULTIES      = ["easy", "medium", "hard", "expert"];
 const SPACE_MIN_SOLVE_SEC     = 5;
 const SPACE_MAX_SOLVE_SEC     = 24 * 60 * 60;
-const SPACE_SOLVE_REWARD      = { easy: 1, medium: 2, hard: 4, expert: 8 }; // palladium grams, first solve only
-// Slow solves earn less: Easy 0 after 10 min, Medium/Hard/Expert half after 20/40/60 min.
-const SPACE_SLOW_AFTER_SEC    = { easy: 10 * 60, medium: 20 * 60, hard: 40 * 60, expert: 60 * 60 };
+const SPACE_SOLVE_REWARD      = { easy: 1, medium: 2, hard: 3, expert: 4 }; // palladium grams, first solve only
+// Slow solves (over 3 / 6 / 8 / 12 min) earn less:
+const SPACE_SLOW_AFTER_SEC    = { easy: 3 * 60, medium: 6 * 60, hard: 8 * 60, expert: 12 * 60 };
+const SPACE_SLOW_REWARD       = { easy: 0, medium: 1, hard: 2, expert: 3 };
 const SPACE_TZ                = "Europe/Riga";      // weekly leaderboard resets Monday 00:00 here
 const SPACE_UUID_RE           = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SPACE_AVATAR_BUCKET     = "spacedoku_storage"; // private Supabase bucket
@@ -28,16 +29,16 @@ const SPACE_NAME_RE           = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{1,18}[\p{L}\p{N}.
 // Titles: earned with all-time palladium from solves + weekly races (spending never lowers a title).
 // Same ladder as Sudoku Town. rank 1 = lowest. short = what the badge shows.
 const SPACE_TITLES = [
-  { code: "g", name: "G class Warrior", short: "G", min: 3 },
-  { code: "f", name: "F class Warrior", short: "F", min: 40 },
-  { code: "d", name: "D class Warrior", short: "D", min: 80 },
-  { code: "c", name: "C class Warrior", short: "C", min: 150 },
-  { code: "b", name: "B class Warrior", short: "B", min: 400 },
-  { code: "a", name: "A class Warrior", short: "A", min: 1200 },
-  { code: "s", name: "S class Warrior", short: "S", min: 2500 },
-  { code: "king", name: "King", short: "KING", min: 4000 },
-  { code: "emperor", name: "Emperor", short: "EMPEROR", min: 8000 },
-  { code: "leviathan", name: "Leviathan", short: "LEVIATHAN", min: 18000 }
+  { code: "g", name: "G class Warrior", short: "G", min: 6 },
+  { code: "f", name: "F class Warrior", short: "F", min: 80 },
+  { code: "d", name: "D class Warrior", short: "D", min: 160 },
+  { code: "c", name: "C class Warrior", short: "C", min: 300 },
+  { code: "b", name: "B class Warrior", short: "B", min: 800 },
+  { code: "a", name: "A class Warrior", short: "A", min: 2400 },
+  { code: "s", name: "S class Warrior", short: "S", min: 5000 },
+  { code: "king", name: "King", short: "KING", min: 8000 },
+  { code: "emperor", name: "Emperor", short: "EMPEROR", min: 16000 },
+  { code: "leviathan", name: "Leviathan", short: "LEVIATHAN", min: 36000 }
 ];
 
 // { title, titleName, titleShort, titleRank, titleFrom, titleNext } for an all-time palladium total.
@@ -63,9 +64,8 @@ const SPACE_WEEK_GROUP        = 38;                 // players per weekly group
 const SPACE_WEEK_SQL          = `date_trunc('week', NOW() AT TIME ZONE '${SPACE_TZ}')::date`; // this Monday
 
 function spaceSolveReward(difficulty, seconds) {
-  const full = SPACE_SOLVE_REWARD[difficulty] || 0;
-  if (seconds <= (SPACE_SLOW_AFTER_SEC[difficulty] || Infinity)) return full;
-  return difficulty === "easy" ? 0 : Math.floor(full / 2);
+  if (seconds <= (SPACE_SLOW_AFTER_SEC[difficulty] || Infinity)) return SPACE_SOLVE_REWARD[difficulty] || 0;
+  return SPACE_SLOW_REWARD[difficulty] || 0;
 }
 
 // ── HELPERS ────────────────────────────────────────────────────────────────

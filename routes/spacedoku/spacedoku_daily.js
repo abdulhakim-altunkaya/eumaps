@@ -13,8 +13,8 @@ module.exports = function spaceDokuDaily(h) {
 
   const LEVELS = ["easy", "medium", "hard", "expert"];
   const FIRST_DAY = Date.UTC(2026, 0, 1);   // the level order counts days from here
-  const REWARD = { easy: 5, medium: 6, hard: 8, expert: 12 };
-  const SLOW_REWARD = { easy: 2, medium: 3, hard: 4, expert: 6 };
+  const REWARD = { easy: 2, medium: 3, hard: 4, expert: 5 };
+  const SLOW_REWARD = { easy: 1, medium: 2, hard: 3, expert: 4 };
   const TOP = 5;
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
   const err = (res, code, msg, n) => res.status(code).json({ resStatus: false, resMessage: msg, resErrorCode: n });
