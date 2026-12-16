@@ -161,7 +161,7 @@ module.exports = function spaceDokuDaily(h) {
 
   // Called by /solve inside its transaction. null = not an unfinished Puzzle of the Day game, else { reward, onTime }.
   // Pays the reward (ledger 'solve': counts for titles and the weekly race).
-  async function solve(client, me, puzzleId, seconds, difficulty, first, day) {
+  async function solve(client, me, puzzleId, seconds, difficulty, first, day, heartsLost) {
     if (!DAY_RE.test(day || "")) return null;
     const p = await client.query(
       `SELECT p.day, (NOW() AT TIME ZONE '${SPACE_TZ}')::date = p.day AS on_time
@@ -172,7 +172,9 @@ module.exports = function spaceDokuDaily(h) {
     );
     if (!p.rowCount) return null;
     const onTime = p.rows[0].on_time === true;
-    const reward = onTime ? dailyReward(difficulty, seconds) : spaceSolveReward(difficulty, seconds);
+    // Hard and Expert: 2 or more hearts lost = 1 g less (never below 0)
+    const heartPenalty = (difficulty === "hard" || difficulty === "expert") && heartsLost >= 2 ? 1 : 0;
+    const reward = Math.max(0, (onTime ? dailyReward(difficulty, seconds) : spaceSolveReward(difficulty, seconds)) - heartPenalty);
     await client.query(
       `UPDATE spacedoku_daily_plays SET finished_at = NOW(), seconds = $3, reward = $4, on_time = $5
        WHERE day = $1 AND user_id = $2`,

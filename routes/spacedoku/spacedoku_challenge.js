@@ -246,9 +246,9 @@ module.exports = function spaceDokuChallenge(h) {
   // Inside /solve's transaction. code = "RT:<post id>" (Radio Tower), "DAY:<date>" (Puzzle of the Day)
   // or a Beat me link code. Returns null when it is not an unfinished game of this puzzle, else { reward, won, prize, daily }.
   // Everything is paid here (palladium, ledger, reward_claimed).
-  async function solve(client, me, puzzleId, seconds, difficulty, first, code) {
+  async function solve(client, me, puzzleId, seconds, difficulty, first, code, heartsLost) {
     if (code.startsWith("DAY:")) {
-      const dy = await daily.solve(client, me, puzzleId, seconds, difficulty, first, code.slice(4));
+      const dy = await daily.solve(client, me, puzzleId, seconds, difficulty, first, code.slice(4), heartsLost);
       return dy ? { reward: dy.reward, won: false, prize: 0, daily: true } : null;
     }
     if (code.startsWith("RT:")) {

@@ -68,6 +68,11 @@ function spaceSolveReward(difficulty, seconds) {
   return SPACE_SLOW_REWARD[difficulty] || 0;
 }
 
+// Hard and Expert: 2 or more hearts lost = 1 g less (never below 0)
+function spaceHeartPenalty(difficulty, heartsLost) {
+  return (difficulty === "hard" || difficulty === "expert") && heartsLost >= 2 ? 1 : 0;
+}
+
 // ── HELPERS ────────────────────────────────────────────────────────────────
 function spaceGetIp(req) {
   const cf = req.headers["cf-connecting-ip"];
@@ -320,6 +325,7 @@ router.post("/solve", spaceRateLimit(30), spaceRequireAuth, async (req, res) => 
   const me = req.spaceUser.id;
   const puzzleId = Number(req.body?.puzzleId);
   const seconds = Number(req.body?.seconds);
+  const heartsLost = Math.min(3, Math.max(0, Number(req.body?.heartsLost) | 0));
   if (!Number.isInteger(puzzleId) || puzzleId <= 0 ||
       !Number.isInteger(seconds) || seconds < SPACE_MIN_SOLVE_SEC || seconds > SPACE_MAX_SOLVE_SEC) {
     return res.status(400).json({ resStatus: false, resMessage: "Invalid solve", resErrorCode: 1 });
@@ -357,11 +363,11 @@ router.post("/solve", spaceRateLimit(30), spaceRequireAuth, async (req, res) => 
     // Beat me link or Radio Tower game ("RT:<post id>"): paid in spacedoku_challenge.js
     const code = String(req.body?.challenge || "").toUpperCase();
     const challenge = code && issued
-      ? await spaceChallengeApi.solve(client, me, puzzleId, seconds, difficulty, first, code) : null;
+      ? await spaceChallengeApi.solve(client, me, puzzleId, seconds, difficulty, first, code, heartsLost) : null;
     if (challenge) {
       reward = challenge.reward;
     } else if (first && issued) {
-      reward = spaceSolveReward(difficulty, seconds);
+      reward = Math.max(0, spaceSolveReward(difficulty, seconds) - spaceHeartPenalty(difficulty, heartsLost));
       if (reward > 0) {
         await client.query(`UPDATE spacedoku_profiles SET palladium_grams = palladium_grams + $2 WHERE id = $1`, [me, reward]);
         await client.query(
