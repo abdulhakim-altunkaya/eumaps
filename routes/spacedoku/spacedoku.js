@@ -359,6 +359,7 @@ router.post("/solve", spaceRateLimit(30), spaceRequireAuth, async (req, res) => 
       [me, puzzleId, seconds]
     );
     const first = r.rows[0].first;
+    const signal = issued ? await spaceSignalsApi.solved(client, me, Number(req.body?.signal) | 0) : 0;   // story (spacedoku_signals.js)
     let reward = 0;
     // Beat me link or Radio Tower game ("RT:<post id>"): paid in spacedoku_challenge.js
     const code = String(req.body?.challenge || "").toUpperCase();
@@ -395,7 +396,8 @@ router.post("/solve", spaceRateLimit(30), spaceRequireAuth, async (req, res) => 
       challengePlayed: !!challenge && !challenge.daily,
       daily: !!(challenge && challenge.daily),
       challengeWon: challenge ? challenge.won : false,
-      prize: challenge ? challenge.prize : 0
+      prize: challenge ? challenge.prize : 0,
+      signal
     });
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch (e) { /* not in a transaction */ }
@@ -827,6 +829,7 @@ require("./spacedoku_account")({
 
 // Freeze: PRO pays 1 g to keep a game (spacedoku_freeze.js)
 require("./spacedoku_freeze")({ router, pool, spaceRateLimit, spaceRequireAuth, spaceProApi });
+const spaceSignalsApi = require("./spacedoku_signals")({ router, pool, spaceRateLimit, spaceRequireAuth, spaceProApi });
 
 // Leaderboard Friends tab (spacedoku_friends_board.js)
 const spaceFriendBoard = require("./spacedoku_friends_board")({ pool, SPACE_EARNED_SQL, SPACE_WEEK_SQL });
