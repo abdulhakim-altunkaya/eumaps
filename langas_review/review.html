@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Langas review</title>
+<style>
+  :root { --ink:#1f2430; --muted:#6b7280; --line:#e5e7eb; --ok:#15803d; --okbg:#ecfdf3; --bad:#b91c1c; --badbg:#fef2f2; --acc:#2563eb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:#f6f7f9; }
+  header { position:sticky; top:0; z-index:5; background:#fff; border-bottom:1px solid var(--line); padding:10px 20px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0 8px 0 0; }
+  select, button { font:inherit; }
+  select { padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  button { padding:6px 12px; border:1px solid var(--line); border-radius:8px; background:#fff; cursor:pointer; }
+  button:hover { border-color:#c7cbd3; }
+  .stat { color:var(--muted); font-size:13px; }
+  main { max-width:1000px; margin:0 auto; padding:20px; }
+  .lesson { background:#fff; border:1px solid var(--line); border-radius:12px; margin:0 0 24px; overflow:hidden; }
+  .lesson > h2 { margin:0; padding:12px 16px; font-size:16px; background:#fafbfc; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; }
+  .lesson > h2 .stat { font-weight:normal; }
+  .item { display:grid; grid-template-columns: 1fr 300px; gap:16px; padding:12px 16px; border-bottom:1px solid var(--line); }
+  .item:last-child { border-bottom:0; }
+  .item.ok { background:var(--okbg); }
+  .item.open { background:var(--badbg); }
+  .meta { font-size:12px; color:var(--muted); margin-bottom:4px; }
+  .meta b { color:var(--ink); }
+  .prompt { font-weight:600; margin-bottom:6px; }
+  .tr { color:var(--muted); font-style:italic; }
+  ul.opts { margin:4px 0; padding-left:18px; }
+  ul.opts li.right { color:var(--ok); font-weight:600; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0; }
+  .chip { border:1px solid var(--line); border-radius:6px; padding:2px 8px; background:#fff; }
+  .chip.decoy { color:#9ca3af; border-style:dashed; }
+  table.pairs { border-collapse:collapse; margin:4px 0; }
+  table.pairs td { border-bottom:1px solid var(--line); padding:3px 10px 3px 0; vertical-align:top; }
+  table.pairs td:first-child { font-weight:600; }
+  .gap { background:#fde68a; border-radius:4px; padding:0 4px; font-weight:600; }
+  .cards { display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; }
+  .card { text-align:center; border:1px solid var(--line); border-radius:8px; padding:6px; background:#fff; }
+  .card img { width:64px; height:64px; object-fit:contain; display:block; margin:0 auto 4px; }
+  .card .miss { width:64px; height:64px; margin:0 auto 4px; display:flex; align-items:center; justify-content:center; background:var(--badbg); color:var(--bad); font-size:11px; border-radius:6px; }
+  .grammar table { border-collapse:collapse; margin:6px 0; }
+  .grammar td { border:1px solid var(--line); padding:4px 8px; }
+  .grammar .gtitle { font-weight:700; margin-top:8px; }
+  .play { border:0; background:none; padding:0 4px; cursor:pointer; font-size:15px; }
+  .side textarea { width:100%; min-height:64px; font:inherit; font-size:14px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; resize:vertical; }
+  .side .row { display:flex; gap:6px; margin-top:6px; align-items:center; }
+  .side .saved { font-size:12px; color:var(--muted); margin-left:auto; }
+  .btn-ok.on { background:var(--ok); color:#fff; border-color:var(--ok); }
+  #exportBox { display:none; position:fixed; inset:60px 20px 20px; background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px; z-index:10; box-shadow:0 10px 30px rgba(0,0,0,.15); }
+  #exportBox textarea { width:100%; height:calc(100% - 50px); font:13px/1.4 ui-monospace, monospace; }
+  .err { color:var(--bad); padding:20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Langas review</h1>
+  <select id="unitSel"></select>
+  <button id="prevBtn">◀</button>
+  <button id="nextBtn">▶</button>
+  <span class="stat" id="unitStat"></span>
+  <span style="flex:1"></span>
+  <button id="exportBtn">Export notes</button>
+</header>
+<main id="main"></main>
+<div id="exportBox">
+  <div style="display:flex; gap:8px; margin-bottom:8px;">
+    <b style="flex:1">Open notes (copied to clipboard)</b>
+    <button id="closeExport">Close</button>
+  </div>
+  <textarea id="exportText" readonly></textarea>
+</div>
+<script>
+(() => {
+  const KEY = new URLSearchParams(location.search).get("k") || "";
+  const BASE = location.pathname.replace(/\/+$/, "");
+  const MEDIA = "/api/langas/";
+  const H = { "X-Review-Key": KEY };
+  const $ = s => document.querySelector(s);
+  let state = null;
+  const audio = new Audio();
+
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+  // allow only <b>, <i>, <br> from grammar text
+  const rich = s => esc(s).replace(/&lt;(\/?)(b|i)&gt;/g, "<$1$2>").replace(/&lt;br\s*\/?&gt;/g, "<br>");
+  const arr = v => { if (Array.isArray(v)) return v; if (v == null || v === "") return []; try { const p = JSON.parse(v); return Array.isArray(p) ? p : []; } catch { return []; } };
+  const obj = v => { if (v && typeof v === "object") return v; try { return JSON.parse(v); } catch { return null; } };
+  const play = url => url ? `<button class="play" data-audio="${esc(url)}" title="Play">🔊</button>` : "";
+  const gapHtml = s => esc(s).replace(/\[([^\]]*)\]/g, '<span class="gap">$1</span>');
+
+  function renderQuestion(q) {
+    const t = q.type, o = arr(q.options), a = arr(q.accepted_answers), ci = parseInt(q.correct_index, 10);
+    const ins = q.instruction ? `<div class="meta">${esc(q.instruction)}</div>` : "";
+    const optsList = () => `<ul class="opts">${o.map((x, i) => `<li class="${i === ci ? "right" : ""}">${esc(x)}${i === ci ? " ✓" : ""}</li>`).join("")}</ul>`;
+    switch (t) {
+      case "choice":
+        return `${ins}<div class="prompt">${esc(q.prompt)}</div>${optsList()}`;
+      case "listen":
+        return `${ins}<div class="prompt">${play(q.media_url)} Listen</div>${optsList()}`;
+      case "reply":
+        return `<div class="prompt">${play(q.media_url)} ${esc(q.prompt)}</div><div class="tr">${esc(q.instruction)}</div>${optsList()}`;
+      case "write":
+      case "listen_write":
+        return `${ins}<div class="prompt">${t === "listen_write" ? play(q.media_url) : ""} ${esc(q.prompt)}</div>
+          <div>Accepted: ${a.map(x => `<span class="chip">${esc(x)}</span>`).join(" ")}</div>`;
+      case "speak":
+        return `<div class="prompt">${play(q.media_url)} ${esc(q.prompt)}</div><div class="tr">${esc(o[0] || "")}</div>
+          ${a[0] !== q.prompt ? `<div>Accepted: ${a.map(x => `<span class="chip">${esc(x)}</span>`).join(" ")}</div>` : ""}`;
+      case "build": {
+        const need = String(a[0] || "").split(/\s+/).filter(Boolean);
+        const left = [...need];
+        const chips = o.map(x => { const k = left.indexOf(x); if (k >= 0) { left.splice(k, 1); return `<span class="chip">${esc(x)}</span>`; } return `<span class="chip decoy">${esc(x)}</span>`; });
+        return `<div class="prompt">${esc(q.prompt)}</div><div>→ <b>${esc(a[0] || "")}</b></div><div class="chips">${chips.join("")}</div>`;
+      }
+      case "match": {
+        const n = a.length, L = o.slice(0, n), R = o.slice(n);
+        const used = new Set(a);
+        const rows = L.map((x, i) => `<tr><td>${esc(x)}</td><td>${esc(R[a[i]] ?? "?")}</td></tr>`).join("");
+        const dec = R.filter((_, i) => !used.has(i));
+        return `<div class="prompt">Match pairs</div><table class="pairs">${rows}</table>
+          ${dec.length ? `<div class="chips">${dec.map(x => `<span class="chip decoy">${esc(x)}</span>`).join("")}</div>` : ""}`;
+      }
+      case "untangle": {
+        const rows = o.map(x => { const p = String(x).split("|"); return `<tr><td>${esc(p[0])}</td><td>${esc(p[1] || "")}</td><td>${play(p[2] ? MEDIA + p[2] : "")}</td></tr>`; }).join("");
+        return `<div class="prompt">Untangle: ${esc(q.prompt)}</div><table class="pairs">${rows}</table>`;
+      }
+      case "fill_dialogue": {
+        const lines = o.filter(x => !String(x).startsWith("+"));
+        const extra = o.filter(x => String(x).startsWith("+")).map(x => String(x).slice(1));
+        return `<div class="prompt">Dialogue: ${esc(q.prompt)}</div>
+          <div>${lines.map((x, i) => `<div>${i % 2 ? "B" : "A"}: ${gapHtml(x)}</div>`).join("")}</div>
+          ${extra.length ? `<div class="chips">Extra: ${extra.map(x => `<span class="chip decoy">${esc(x)}</span>`).join("")}</div>` : ""}`;
+      }
+      case "memory": {
+        const cards = state.memory.filter(m => m.exercise_id === q.exercise_id).slice(0, 8);
+        if (!cards.length) return `<div class="prompt">Flip cards</div><div class="err">No flip cards for this lesson.</div>`;
+        return `<div class="prompt">Flip cards (${cards.length})</div><div class="cards">${cards.map(c => {
+          const pic = c.picture || String(c.id).padStart(4, "0");
+          return `<div class="card"><img src="${MEDIA}pictures/${encodeURIComponent(pic)}.png" alt="" loading="lazy"
+            onerror="this.outerHTML='<div class=&quot;miss&quot;>missing<br>${esc(pic)}</div>'">${esc(c.word)}</div>`;
+        }).join("")}</div>`;
+      }
+      default:
+        return `<div class="prompt">${esc(t)}: ${esc(q.prompt)}</div><pre>${esc(JSON.stringify(o))}</pre>`;
+    }
+  }
+
+  function renderGrammar(rule) {
+    const r = obj(rule);
+    if (!r) return "";
+    const cards = [];
+    let cur = { title: r.title || "", intro: r.intro || "", rows: [] };
+    for (const row of (Array.isArray(r.rows) ? r.rows : [])) {
+      const s = String(row);
+      if (s.startsWith("==")) {
+        cards.push(cur);
+        const [title, intro] = s.slice(2).split("|");
+        cur = { title: title || "", intro: intro || "", rows: [] };
+      } else cur.rows.push(s);
+    }
+    cards.push(cur);
+    return `<div class="grammar">${r.audio ? `<div>${play(MEDIA + r.audio)} audio</div>` : ""}${cards.map(c => `
+      <div class="gtitle">${rich(c.title)}</div>
+      ${c.intro ? `<div>${rich(c.intro)}</div>` : ""}
+      ${c.rows.length ? `<table>${c.rows.map(row => `<tr>${row.split("|").map(cell => `<td>${rich(cell)}</td>`).join("")}</tr>`).join("")}</table>` : ""}`).join("")}
+      ${r.note ? `<div class="tr">${rich(r.note)}</div>` : ""}</div>`;
+  }
+
+  function sideHtml(key, exId, label) {
+    const n = state.noteMap.get(key) || { note: "", status: "" };
+    return `<div class="side" data-key="${esc(key)}" data-ex="${exId}" data-label="${esc(label)}">
+      <textarea placeholder="Problem? Write it here…">${esc(n.note)}</textarea>
+      <div class="row"><button class="btn-ok ${n.status === "ok" ? "on" : ""}">✓ OK</button><span class="saved"></span></div>
+    </div>`;
+  }
+
+  function itemClass(key) {
+    const n = state.noteMap.get(key);
+    if (!n) return "";
+    if (n.status === "ok") return "ok";
+    return n.note ? "open" : "";
+  }
+
+  function render() {
+    const main = $("#main");
+    const byEx = new Map();
+    for (const q of state.questions) { if (!byEx.has(q.exercise_id)) byEx.set(q.exercise_id, []); byEx.get(q.exercise_id).push(q); }
+    let html = "";
+    let done = 0, total = 0;
+    for (const ex of state.exercises) {
+      const qs = byEx.get(ex.id) || [];
+      const lessonLabel = `Unit ${ex.unit} · ${ex.title}`;
+      let items = "";
+      let lDone = 0, lTotal = 0;
+      const addItem = (key, label, body) => {
+        lTotal++; const c = itemClass(key); if (c) lDone++;
+        items += `<div class="item ${c}" id="i_${esc(key)}"><div><div class="meta"><b>${esc(label)}</b></div>${body}</div>${sideHtml(key, ex.id, `${lessonLabel} · ${label}`)}</div>`;
+      };
+      if (ex.rule) addItem(`rule:${ex.id}`, "Grammar card", renderGrammar(ex.rule));
+      qs.forEach((q, i) => addItem(`q:${q.id}`, `${i + 1}/${qs.length} · ${q.type} · id ${q.id}`, renderQuestion(q)));
+      if (ex.kind === "review" && !qs.length) items += `<div class="item"><div class="tr">Review: questions come from the unit's lessons.</div><div></div></div>`;
+      done += lDone; total += lTotal;
+      html += `<section class="lesson"><h2><span>${esc(lessonLabel)} <span class="stat">(${esc(ex.kind)}, id ${ex.id})</span></span><span class="stat">${lDone}/${lTotal} checked</span></h2>${items}</section>`;
+    }
+    main.innerHTML = html || `<div class="err">Nothing in this unit.</div>`;
+    $("#unitStat").textContent = `${done}/${total} checked`;
+  }
+
+  async function load(unit) {
+    $("#main").innerHTML = `<div class="stat" style="padding:20px">Loading…</div>`;
+    const r = await fetch(`${BASE}/data?unit=${unit}`, { headers: H });
+    if (!r.ok) { $("#main").innerHTML = `<div class="err">Could not load (${r.status}). Check the key in the link.</div>`; return; }
+    state = await r.json();
+    state.noteMap = new Map(state.notes.map(n => [n.item_key, n]));
+    const sel = $("#unitSel");
+    sel.innerHTML = state.units.map(u => `<option value="${u}" ${u === state.unit ? "selected" : ""}>Unit ${u}</option>`).join("");
+    localStorage.setItem("langasReviewUnit", state.unit);
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  async function save(side, status) {
+    const key = side.dataset.key;
+    const note = side.querySelector("textarea").value.trim();
+    const body = { itemKey: key, exerciseId: Number(side.dataset.ex), label: side.dataset.label, note, status };
+    const s = side.querySelector(".saved");
+    s.textContent = "saving…";
+    const r = await fetch(`${BASE}/note`, { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) { s.textContent = "not saved!"; return; }
+    state.noteMap.set(key, { item_key: key, note, status });
+    s.textContent = "saved";
+    const item = side.closest(".item");
+    item.classList.remove("ok", "open");
+    const c = itemClass(key); if (c) item.classList.add(c);
+    side.querySelector(".btn-ok").classList.toggle("on", status === "ok");
+  }
+
+  document.addEventListener("click", e => {
+    const p = e.target.closest(".play");
+    if (p) { audio.src = p.dataset.audio.startsWith("/") ? p.dataset.audio : MEDIA + p.dataset.audio; audio.play().catch(() => alert("Audio not found: " + p.dataset.audio)); return; }
+    const ok = e.target.closest(".btn-ok");
+    if (ok) { const side = ok.closest(".side"); const n = state.noteMap.get(side.dataset.key); save(side, n && n.status === "ok" ? "open" : "ok"); }
+  });
+  document.addEventListener("change", e => {
+    const ta = e.target.closest(".side textarea");
+    if (ta) save(ta.closest(".side"), ta.value.trim() ? "open" : (state.noteMap.get(ta.closest(".side").dataset.key)?.status || "open"));
+  });
+
+  $("#unitSel").addEventListener("change", e => load(e.target.value));
+  $("#prevBtn").addEventListener("click", () => { if (state && state.unit > 1) load(state.unit - 1); });
+  $("#nextBtn").addEventListener("click", () => { if (state && state.unit < Math.max(...state.units)) load(state.unit + 1); });
+  $("#exportBtn").addEventListener("click", async () => {
+    const r = await fetch(`${BASE}/export`, { headers: H });
+    const t = await r.text();
+    $("#exportText").value = t;
+    $("#exportBox").style.display = "block";
+    try { await navigator.clipboard.writeText(t); } catch {}
+  });
+  $("#closeExport").addEventListener("click", () => { $("#exportBox").style.display = "none"; });
+
+  load(parseInt(localStorage.getItem("langasReviewUnit"), 10) || 1);
+})();
+</script>
+</body>
+</html>

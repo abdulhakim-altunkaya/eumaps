@@ -128,6 +128,9 @@ app.use(express.static(__dirname));
 //For serving from build directory, you need to install path package and initiate it:
 
 
+const langasReviewRoutes = require("./routes/langas_review");
+app.use("/api/langas-review", langasReviewRoutes);
+
 //import and then mount masters master routes
 //Mounting routes must come after cors and other imports
 const langasRoutes = require("./routes/langas");
