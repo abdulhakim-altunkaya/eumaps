@@ -53,7 +53,7 @@ def load_audio(path):
     return np.frombuffer(out, np.int16).astype(np.float32) / 32768.0
 
 
-def run_whisper(data, suffix):
+def run_whisper(data, suffix, lang="lv"):
     if not data or len(data) > MAX_BYTES:
         return {"ok": False, "error": "bad size"}
     # Temporary file is deleted as soon as the check is done; recordings are never kept.
@@ -71,7 +71,7 @@ def run_whisper(data, suffix):
         audio = audio[: 16000 * 6]  # never more than 6 seconds
         segments, _ = model.transcribe(
             audio,
-            language="lv",
+            language=lang,
             beam_size=2,
             vad_filter=True,  # skip the silent parts
             vad_parameters=dict(min_silence_duration_ms=300),
@@ -102,7 +102,8 @@ def transcribe(file: UploadFile = File(...)):
 @app.post("/transcribe_raw")
 async def transcribe_raw(request: Request):
     data = await request.body()
-    return await run_in_threadpool(run_whisper, data, ".wav")
+    lang = "en" if request.query_params.get("lang") == "en" else "lv"
+    return await run_in_threadpool(run_whisper, data, ".wav", lang)
 
 
 if __name__ == "__main__":

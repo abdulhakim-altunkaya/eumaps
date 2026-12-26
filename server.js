@@ -127,7 +127,7 @@ app.use(express.json());
 app.use(express.static(__dirname));
 //For serving from build directory, you need to install path package and initiate it:
 
-
+//delete after review
 const langasReviewRoutes = require("./routes/langas_review");
 app.use("/api/langas-review", langasReviewRoutes);
 
@@ -135,6 +135,9 @@ app.use("/api/langas-review", langasReviewRoutes);
 //Mounting routes must come after cors and other imports
 const langasRoutes = require("./routes/langas");
 app.use("/api/langas", langasRoutes);
+
+app.use("/api/texas", require("./routes/texas"));
+
 const sudokuRoutes = require("./routes/sudoku");
 app.use("/api/sudoku", sudokuRoutes);
 const spacedokuRoutes = require("./routes/spacedoku/spacedoku");
