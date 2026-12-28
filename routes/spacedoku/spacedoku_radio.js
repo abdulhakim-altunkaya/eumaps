@@ -22,7 +22,7 @@ module.exports = function spaceDokuRadio(h) {
   const TH_PER_DAY     = 3;                 // posts per day (Riga)
   const TH_MAX_PLAYERS = 20;
   const LINK_STAKE     = 2;                 // Beat me link: 2 g from the sender
-  const LINK_PER_DAY_PRO  = 3;
+  const LINK_PER_DAY_PRO  = 5;
   const LINK_PER_DAY_FREE = 1;
   const TH_TODAY_SQL   = `(NOW() AT TIME ZONE '${SPACE_TZ}')::date`;
 
@@ -459,7 +459,7 @@ module.exports = function spaceDokuRadio(h) {
       if (today.rows[0].n >= LINK_PER_DAY) {
         await client.query("ROLLBACK");
         if (!pro) {
-          return { error: "Free players can send 1 challenge link a day. PRO players can send 3.", status: 403, code: 77 };
+          return { error: "Free players can send 1 challenge link a day. PRO players can send 5.", status: 403, code: 77 };
         }
         return { error: "You can send " + LINK_PER_DAY + " challenge links a day. Come back tomorrow!", status: 429, code: 6 };
       }

@@ -1,5 +1,5 @@
 window.GUMRUK_CONFIG = {
-  exchangeDollar: 49.51,
-  exchangeEuro: 55.76,
+  exchangeDollar: 51.65,
+  exchangeEuro: 55.14,
   customsBrokerFee: 500
 };
