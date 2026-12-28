@@ -3,6 +3,7 @@ const express = require("express");
 const { pool, supabase } = require("../../db");
 const { TEXAS_AVATAR_BUCKET, TEXAS_AVATAR_LINK_SEC, TEXAS_TZ } = require("./config");
 const { texasAchCheck } = require("./achievements");
+const { texasBlockState } = require("./blocks");
 const { texasAppVersion, texasParseId } = require("./helpers");
 const { texasRateLimit, texasRequireAuth } = require("./middleware");
 const router = express.Router();
@@ -87,6 +88,15 @@ router.post("/friends/:id/:action", texasRateLimit(30), texasRequireAuth, async 
     if (!texasFrUser.rowCount) {
       return res.status(404).json({ resStatus: false, resMessage: "Oyuncu bulunamadı", resErrorCode: 3 });
     }
+    if (texasFrAction === "request" || texasFrAction === "accept") {
+      const texasFrBlock = await texasBlockState(texasFrMe, texasFrOther);
+      if (texasFrBlock) {
+        return res.status(403).json({
+          resStatus: false, resErrorCode: 8,
+          resMessage: texasFrBlock === "me" ? "Önce bu oyuncunun engelini kaldır" : "Bu oyuncuya istek gönderilemiyor"
+        });
+      }
+    }
     const texasFrNow = await texasFriendState(texasFrMe, texasFrOther);
     const texasFrPair = `LEAST(requester_id, addressee_id) = LEAST($1::bigint, $2::bigint)
        AND GREATEST(requester_id, addressee_id) = GREATEST($1::bigint, $2::bigint)`;
@@ -168,7 +178,7 @@ router.post("/friends/:id/:action", texasRateLimit(30), texasRequireAuth, async 
   }
 });
 
-// GET /users/search?q=an -> up to 20 players whose name contains the text (never you), with friend state
+// GET /users/search?q=an -> up to 20 players whose name contains the text (never you, never a blocked player), with friend state
 router.get("/users/search", texasRateLimit(30), texasRequireAuth, async (req, res) => {
   const texasSrMe = req.texasUser.id;
   const texasSrQ = String(req.query.q || "").trim().slice(0, 20);
@@ -184,6 +194,8 @@ router.get("/users/search", texasRateLimit(30), texasRequireAuth, async (req, re
          ON LEAST(f.requester_id, f.addressee_id) = LEAST(u.id, $3::bigint)
         AND GREATEST(f.requester_id, f.addressee_id) = GREATEST(u.id, $3::bigint)
        WHERE u.id <> $3 AND COALESCE(u.custom_name, u.display_name) ILIKE $1
+         AND NOT EXISTS (SELECT 1 FROM texas_blocks b
+                         WHERE (b.blocker_id = $3 AND b.blocked_id = u.id) OR (b.blocker_id = u.id AND b.blocked_id = $3))
        ORDER BY (COALESCE(u.custom_name, u.display_name) ILIKE $2) DESC, points DESC, u.id
        LIMIT 20`,
       ["%" + texasSrEsc + "%", texasSrEsc + "%", texasSrMe]

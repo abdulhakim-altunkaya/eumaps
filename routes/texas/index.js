@@ -21,5 +21,7 @@ router.use(require("./friends").router);
 router.use(require("./messages").router);
 router.use(require("./week").router);
 router.use(require("./reports").router);
+router.use(require("./blocks").router);
+router.use(require("./player_reports").router);
 
 module.exports = router;

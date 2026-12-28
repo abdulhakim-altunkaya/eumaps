@@ -4,6 +4,7 @@ const sharp = require("sharp");
 const { pool, supabase } = require("../../db");
 const { TEXAS_AVATAR_BUCKET, TEXAS_AVATAR_MAX_BYTES, TEXAS_AVATAR_SIZE, TEXAS_TZ } = require("./config");
 const { texasAchCheck, texasAchDto } = require("./achievements");
+const { texasBlockedList, texasBlockState } = require("./blocks");
 const {
   texasAppVersion, texasAvatarLink, texasDaySql, texasLongDateSql, texasParseId
 } = require("./helpers");
@@ -16,6 +17,12 @@ const TEXAS_NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{1,18}[\p{L}\p{N}.]$/u; // 3
 
 function texasCleanName(raw) {
   return String(raw || "").normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+// Locked by an admin after a report: name and photo can't be changed
+async function texasEditLocked(userId) {
+  const r = await pool.query(`SELECT edit_locked FROM texas_users WHERE id = $1`, [userId]);
+  return r.rowCount > 0 && r.rows[0].edit_locked === true;
 }
 
 function texasPeriod(row, prefix) {
@@ -31,7 +38,7 @@ async function texasSendProfile(req, res, texasPrUid) {
   const texasPrVer = texasAppVersion(req);
   try {
     const texasPrUser = await pool.query(
-      `SELECT id, COALESCE(custom_name, display_name) AS name, avatar_path, streak_days, best_streak, palladium,
+      `SELECT id, COALESCE(custom_name, display_name) AS name, avatar_path, streak_days, best_streak, palladium, is_admin,
               (streak_last_date >= (NOW() AT TIME ZONE '${TEXAS_TZ}')::date - 1) AS streak_alive
        FROM texas_users WHERE id = $1`,
       [texasPrUid]
@@ -139,6 +146,14 @@ async function texasSendProfile(req, res, texasPrUid) {
 
     const texasPrFriendState = await texasFriendState(req.texasUser.id, u.id);
     const texasPrLists = texasPrFriendState === "me" ? await texasFriendLists(u.id) : { friends: [], requests: [], declined: [] };
+    const texasPrIsMe = texasPrFriendState === "me";
+    const texasPrBlocked = texasPrIsMe ? await texasBlockedList(u.id) : [];
+    const texasPrIBlocked = !texasPrIsMe && (await texasBlockState(req.texasUser.id, u.id)) === "me";
+    // Admins: how many reported players are waiting
+    const texasPrReports = texasPrIsMe && u.is_admin
+      ? (await pool.query(
+          `SELECT COUNT(DISTINCT reported_id)::int AS n FROM texas_player_reports WHERE status = 'new'`)).rows[0].n
+      : 0;
     // Unread messages from this friend (dot on the message button)
     const texasPrUnread = texasPrFriendState === "friends"
       ? (await pool.query(
@@ -186,7 +201,11 @@ async function texasSendProfile(req, res, texasPrUid) {
         friendState: texasPrFriendState,
         friends: texasPrLists.friends,
         requests: texasPrLists.requests,
-        declined: texasPrLists.declined
+        declined: texasPrLists.declined,
+        blocked: texasPrBlocked,
+        iBlocked: texasPrIBlocked,
+        isAdmin: texasPrIsMe && u.is_admin === true,
+        reports: texasPrReports
       }
     });
   } catch (err) {
@@ -216,6 +235,9 @@ router.post("/profile/name", texasRateLimit(10), texasRequireAuth, async (req, r
     });
   }
   try {
+    if (await texasEditLocked(req.texasUser.id)) {
+      return res.status(403).json({ resStatus: false, resMessage: "İsmin ve fotoğrafın kilitli", resErrorCode: 20 });
+    }
     const texasNmCount = await pool.query(
       `SELECT COUNT(*)::int AS n FROM texas_users
        WHERE lower(COALESCE(custom_name, display_name)) = lower($1) AND id <> $2`,
@@ -244,6 +266,9 @@ router.post("/profile/photo", texasRateLimit(6), texasRequireAuth, express.raw({
     }
     let texasPhJpg;
     try {
+      if (await texasEditLocked(req.texasUser.id)) {
+        return res.status(403).json({ resStatus: false, resMessage: "İsmin ve fotoğrafın kilitli", resErrorCode: 20 });
+      }
       let texasPhQuality = 82;
       do {
         texasPhJpg = await sharp(req.body, { limitInputPixels: 50_000_000 })
@@ -301,4 +326,4 @@ async function texasRemoveAvatar(filePath) {
   } catch (e) { /* ignore */ }
 }
 
-module.exports = { router };
+module.exports = { router, texasRemoveAvatar };
