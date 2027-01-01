@@ -8,7 +8,7 @@
 // Loaded from routes/sudoku.js: require("./sudoku_account")({ ...helpers }).
 
 module.exports = function sudokuAccount(h) {
-  const { router, pool, sudokuRateLimit, sudokuRequireAuth, sudokuParseUuid, sudokuAvatarLinks, sudokuRemoveAvatar, SUDOKU_TZ } = h;
+  const { router, pool, sudokuRateLimit, sudokuRequireAuth, sudokuParseUuid, sudokuAvatarLinks, sudokuRemoveAvatar, SUDOKU_TZ, sudokuAppleRevoke } = h;
 
   const RESTORE_DAYS = 7;
   const err = (res, code, msg, n) => res.status(code).json({ resStatus: false, resMessage: msg, resErrorCode: n });
@@ -101,18 +101,21 @@ module.exports = function sudokuAccount(h) {
     if (!id) return err(res, 400, "Invalid player", 2);
     try {
       const old = await pool.query(
-        `SELECT avatar_path FROM sudoku_profiles WHERE id = $1 AND deletion_requested AND deleted_at IS NULL`,
+        `SELECT avatar_path, apple_refresh_token FROM sudoku_profiles WHERE id = $1 AND deletion_requested AND deleted_at IS NULL`,
         [id]
       );
       if (!old.rowCount) return err(res, 404, "Player not found", 3);
       await pool.query(
         `UPDATE sudoku_profiles
-         SET username = 'Deleted player', avatar_path = NULL, google_play_id = 'deleted:' || id::text, deleted_at = NOW()
+         SET username = 'Deleted player', avatar_path = NULL, google_play_id = 'deleted:' || id::text, deleted_at = NOW(),
+             apple_user_id = CASE WHEN apple_user_id IS NULL THEN NULL ELSE 'deleted:' || id::text END,
+             apple_refresh_token = NULL
          WHERE id = $1`,
         [id]
       );
       await pool.query(`DELETE FROM sudoku_sessions WHERE user_id = $1`, [id]);
       await sudokuRemoveAvatar(old.rows[0].avatar_path);
+      await sudokuAppleRevoke(old.rows[0].apple_refresh_token);   // iPhone players: Apple removes the link
       return res.status(200).json({ resStatus: true });
     } catch (e) {
       return err(res, 500, "Server error", 99);

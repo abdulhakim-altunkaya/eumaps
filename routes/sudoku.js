@@ -1918,9 +1918,15 @@ require("./sudoku_invite")({ router, pool, sudokuRateLimit, sudokuRequireAuth, s
 // Support chat (sudoku_support.js): players write to the team, admins (is_admin) answer
 require("./sudoku_support")({ router, pool, sudokuRateLimit, sudokuRequireAuth, sudokuParseUuid, sudokuAvatarLinks, SUDOKU_TZ });
 
+// Sign in with Apple (sudoku_apple.js): the iPhone app's /auth/apple
+const sudokuAppleApi = require("./sudoku_apple")({
+  router, pool, sudokuRateLimit, sudokuProfileDto, SUDOKU_PROFILE_COLS, SUDOKU_SESSION_MS
+});
+
 // Delete account (sudoku_account.js): marks the account, the developer deletes it after 7 days
 require("./sudoku_account")({
-  router, pool, sudokuRateLimit, sudokuRequireAuth, sudokuParseUuid, sudokuAvatarLinks, sudokuRemoveAvatar, SUDOKU_TZ
+  router, pool, sudokuRateLimit, sudokuRequireAuth, sudokuParseUuid, sudokuAvatarLinks, sudokuRemoveAvatar, SUDOKU_TZ,
+  sudokuAppleRevoke: sudokuAppleApi.revoke
 });
 
 // 100 more achievements, 200 in total (sudoku_achievements_more.js)

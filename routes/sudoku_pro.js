@@ -30,6 +30,9 @@ module.exports = function sudokuPro(h) {
   const err = (res, code, msg, n) => res.status(code).json({ resStatus: false, resMessage: msg, resErrorCode: n });
   const proError = (res, msg) => err(res, 403, msg, PRO_CODE);
 
+  // iPhone purchases: checked with Apple (sudoku_apple_shop.js), refunds via /shop/apple-notify
+  const appleShop = require("./sudoku_apple_shop")({ router, refund, BUNDLE: PACKAGE });
+
   // Friend limit as a column expression (u = sudoku_profiles alias, or no alias)
   const CAPACITY_SQL = (alias) => {
     const p = alias ? alias + "." : "";
@@ -184,9 +187,17 @@ module.exports = function sudokuPro(h) {
   // Checked with Google first. The same purchase twice = granted once (the app retries until it's confirmed).
   router.post("/shop/verify", sudokuRateLimit(20), sudokuRequireAuth, async (req, res) => {
     const me = req.sudokuUser.id;
-    const asked = String(req.body?.productId || "");
-    const { token, productId: fromReceipt } = readReceipt(String(req.body?.receipt || ""), String(req.body?.transactionId || ""));
-    const productId = fromReceipt || asked;
+    const apple = String(req.body?.platform || "") === "apple";   // iPhone app
+    let token, productId, a = null;
+    if (apple) {
+      a = await appleShop.check(String(req.body?.transactionId || ""), String(req.body?.receipt || ""));
+      if (a.error) return err(res, a.status, a.error, a.code);
+      ({ token, productId } = a);
+    } else {
+      const r = readReceipt(String(req.body?.receipt || ""), String(req.body?.transactionId || ""));
+      token = r.token;
+      productId = r.productId || String(req.body?.productId || "");
+    }
     if (!token || (productId !== PRO_PRODUCT && productId !== PALLADIUM_PRODUCT && productId !== GIFT_PRODUCT)) {
       return err(res, 400, "Invalid purchase", 1);
     }
@@ -198,7 +209,7 @@ module.exports = function sudokuPro(h) {
 
     let g;
     try {
-      g = await googlePurchase(productId, token);
+      g = apple ? { purchaseState: 0, orderId: a.orderId, apple: true } : await googlePurchase(productId, token);
     } catch (e) {
       return err(res, 503, "Couldn't check the purchase with Google. Try again later.", 2);
     }
@@ -319,7 +330,7 @@ module.exports = function sudokuPro(h) {
 
       if (r.is_pro || r.deletion_requested) {
         // Became PRO meanwhile: no gift, the payment goes back
-        const back = await googleRefund(g.orderId);
+        const back = g.apple ? false : await googleRefund(g.orderId);   // Apple: we can't refund
         await client.query(
           `INSERT INTO sudoku_purchases (user_id, product_id, purchase_token, order_id, gift_to, refunded_at)
            VALUES ($1, $2, $3, $4, $5, ${back ? "NOW()" : "NULL"})`,

@@ -278,7 +278,7 @@ router.get("/puzzle", spaceRateLimit(60), spaceRequireAuth, async (req, res) => 
     return res.status(400).json({ resStatus: false, resMessage: "Invalid difficulty", resErrorCode: 1 });
   }
   try {
-    // Free players: only the first 5 puzzles of each level (spacedoku_pro.js)
+    // Free players: the free puzzles of each level, then 1 a day (spacedoku_pro.js)
     if (!(await spaceProApi.isPro(req.spaceUser.id))) {
       const fp = await spaceProApi.freePuzzle(res, req.spaceUser.id, difficulty);
       if (!fp) return;
@@ -689,6 +689,7 @@ async function spaceSendProfile(req, res, userId) {
         palladium: p.palladium_grams,
         pro: p.is_pro === true,
         freeLeft: p.id === req.spaceUser.id ? await spaceProApi.freeLeft(p.id) : [],
+        freeToday: p.id === req.spaceUser.id ? await spaceProApi.freeToday(p.id) : false,
         canBuyPalladium: p.id === req.spaceUser.id ? await spaceProApi.canBuyPalladium(p.id) : false,
         totalSolved: stats.reduce((a, s) => a + s.solved, 0),
         stats,

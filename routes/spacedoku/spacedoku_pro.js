@@ -1,5 +1,6 @@
 // Sirenhead Doku: FREE vs PRO + Google Play purchases (same rules as Sudoku Town).
-// Free: 5 puzzles per level, Radio Tower play for the first 30 days, 1 Beat me link sent + 1 played a day,
+// Free: the first 50 puzzles of each level, then 1 more puzzle a day (any level whose free ones are done),
+// Radio Tower play for the first 30 days, 1 Beat me link sent + 1 played a day,
 // 10 friends, read messages only, no freeze. PRO (€4, one-time): everything, 100 friends.
 // Palladium pack: 20 g for €8, 1 a day. A free player who buys it also becomes PRO.
 // Gift PRO (€4, pro_gift, can be bought many times): any player gives PRO to a free player and they become
@@ -19,7 +20,7 @@ module.exports = function spaceDokuPro(h) {
   const PALLADIUM_PRODUCT = "palladium_20";
   const GIFT_PRODUCT      = "pro_gift";
   const PALLADIUM_GRAMS   = 20;
-  const FREE_PUZZLES      = 5;      // per level: the 5 lowest puzzle ids
+  const FREE_PUZZLES      = 50;     // per level: the 50 lowest puzzle ids
   const FREE_RADIO_DAYS   = 30;     // free players can play Radio Tower posts this long after first sign-in
   const FREE_FRIENDS      = 10;
   const PRO_FRIENDS       = 100;
@@ -489,12 +490,64 @@ module.exports = function spaceDokuPro(h) {
        ORDER BY p.id LIMIT 1`,
       [difficulty, userId]
     );
+    if (r.rowCount) return r.rows[0];
+    return dailyFreePuzzle(res, userId, difficulty);
+  }
+
+  // Free puzzles of this level done: today's extra puzzle (1 a day, any level), or a PRO error (sent here).
+  async function dailyFreePuzzle(res, userId, difficulty) {
+    const today = await pool.query(
+      `SELECT p.id, p.difficulty, p.size, p.regions, p.solution,
+              EXISTS (SELECT 1 FROM spacedoku_solved_logs l WHERE l.user_id = $1 AND l.puzzle_id = p.id) AS solved
+       FROM spacedoku_free_daily d JOIN spacedoku_puzzles p ON p.id = d.puzzle_id
+       WHERE d.user_id = $1 AND d.day = ${TODAY_SQL}`,
+      [userId]
+    );
+    if (today.rowCount) {
+      const t = today.rows[0];
+      if (t.solved) {
+        proError(res, "You've played today's free puzzle. Come back tomorrow, or get PRO to play every puzzle.");
+        return null;
+      }
+      if (t.difficulty !== difficulty) {
+        proError(res, "Today's free puzzle is waiting in " + t.difficulty[0].toUpperCase() + t.difficulty.slice(1) +
+          ". Get PRO to play every puzzle.");
+        return null;
+      }
+      const { solved, ...puzzle } = t;
+      return puzzle;
+    }
+    const r = await pool.query(
+      `SELECT p.id, p.difficulty, p.size, p.regions, p.solution
+       FROM spacedoku_puzzles p
+       WHERE p.difficulty = $1
+         AND p.id NOT IN ${FREE_IDS_SQL("$1")}
+         AND NOT EXISTS (SELECT 1 FROM spacedoku_solved_logs l WHERE l.user_id = $2 AND l.puzzle_id = p.id)
+       ORDER BY random() LIMIT 1`,
+      [difficulty, userId]
+    );
     if (!r.rowCount) {
-      proError(res, "You solved all " + FREE_PUZZLES + " free puzzles of this level. PRO opens all of them.");
+      proError(res, "Get PRO to play every puzzle.");
       return null;
     }
+    const ins = await pool.query(
+      `INSERT INTO spacedoku_free_daily (user_id, day, puzzle_id) VALUES ($1, ${TODAY_SQL}, $2)
+       ON CONFLICT (user_id, day) DO NOTHING`,
+      [userId, r.rows[0].id]
+    );
+    if (!ins.rowCount) return dailyFreePuzzle(res, userId, difficulty);   // taken a moment ago (two taps)
     return r.rows[0];
   }
 
-  return { isPro, freeLeft, freePuzzle, canBuyPalladium, radioOpen, proError, CAPACITY_SQL, FREE_IDS_SQL, FREE_PUZZLES };
+  // Free player: is today's extra puzzle still there? (not taken yet, or taken and not solved yet)
+  async function freeToday(userId) {
+    const r = await pool.query(
+      `SELECT EXISTS (SELECT 1 FROM spacedoku_solved_logs l WHERE l.user_id = $1 AND l.puzzle_id = d.puzzle_id) AS solved
+       FROM spacedoku_free_daily d WHERE d.user_id = $1 AND d.day = ${TODAY_SQL}`,
+      [userId]
+    );
+    return r.rowCount === 0 || r.rows[0].solved === false;
+  }
+
+  return { isPro, freeLeft, freeToday, freePuzzle, canBuyPalladium, radioOpen, proError, CAPACITY_SQL, FREE_IDS_SQL, FREE_PUZZLES };
 };
